@@ -5,7 +5,7 @@ use hickory_resolver::{
     net::runtime::TokioRuntimeProvider,
 };
 use std::collections::HashMap;
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
@@ -47,6 +47,12 @@ impl DnsDiscoveryConfig {
             resolver_config: None,
             resolver_opts: None,
         }
+    }
+
+    fn service_url(&self, ip: IpAddr) -> String {
+        let scheme = if self.use_https { "https" } else { "http" };
+        // SocketAddr supplies the required brackets for IPv6 literals.
+        format!("{scheme}://{}", SocketAddr::new(ip, self.port))
     }
 
     /// Set the refresh interval for DNS resolution
@@ -168,11 +174,10 @@ impl DnsDiscovery {
             .map_err(|e| format!("DNS lookup failed for {}: {}", config.hostname, e))?;
 
         let mut new_services = HashMap::new();
-        let scheme = if config.use_https { "https" } else { "http" };
 
         // Build new service map from DNS results
         for ip in lookup_result.iter() {
-            let service_url = format!("{}://{}:{}", scheme, ip, config.port);
+            let service_url = config.service_url(ip);
             new_services.insert(ip, service_url);
         }
 
@@ -259,14 +264,9 @@ impl StaticDnsDiscovery {
 
         match resolver.lookup_ip(&config.hostname).await {
             Ok(lookup_result) => {
-                let scheme = if config.use_https { "https" } else { "http" };
-
                 for ip in lookup_result.iter() {
-                    let service_url = format!("{}://{}:{}", scheme, ip, config.port);
-                    debug!(
-                        "Discovered service: {} -> {}://{}:{}",
-                        ip, scheme, ip, config.port
-                    );
+                    let service_url = config.service_url(ip);
+                    debug!("Discovered service: {ip} -> {service_url}");
                     let _ = sender.send(Ok(Change::Insert(ip, service_url)));
                 }
             }
@@ -300,6 +300,18 @@ impl Stream for StaticDnsDiscovery {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn service_urls_are_valid_for_both_address_families() {
+        let config = DnsDiscoveryConfig::new("localhost", 8080);
+        assert_eq!(
+            config.service_url("127.0.0.1".parse().unwrap()),
+            "http://127.0.0.1:8080"
+        );
+        let url = config.with_https(true).service_url("::1".parse().unwrap());
+        assert_eq!(url, "https://[::1]:8080");
+        assert_eq!(url.parse::<http::Uri>().unwrap().port_u16(), Some(8080));
+    }
 
     #[test]
     fn test_dns_discovery_config() {

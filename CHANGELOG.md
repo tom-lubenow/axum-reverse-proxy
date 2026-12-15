@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   fallbacks.
 - DNS configuration now uses Hickory 0.26 types instead of 0.25. Updated
   the locked TLS and random-number dependencies to patched releases.
+- Static and refreshing DNS discovery now bracket IPv6 addresses to prevent
+  invalid upstream URIs and discovery task panics.
 - Merged proxies strip their mount only once, including repeated prefixes.
 
 ### Added
