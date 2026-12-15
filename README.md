@@ -501,8 +501,11 @@ cargo install cargo-nextest --locked
 To run tests:
 
 ```bash
-# Run all tests
+# Run the default suite, including local invalid-certificate TLS fixtures
 cargo nextest run
+
+# Optional live badssl.com checks (requires internet access)
+cargo test --test badssl_integration_test -- --ignored --test-threads=1
 
 # Run tests with all features enabled
 cargo nextest run --features full

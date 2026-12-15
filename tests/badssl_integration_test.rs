@@ -23,6 +23,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "live badssl.com smoke test; local TLS fixtures run by default"]
     #[cfg(all(feature = "tls", not(feature = "native-tls")))]
     async fn test_rustls_self_signed_cert() {
         let tls_config = create_dangerous_rustls_config();
@@ -47,6 +48,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "live badssl.com smoke test; local TLS fixtures run by default"]
     #[cfg(all(feature = "tls", not(feature = "native-tls")))]
     async fn test_rustls_wrong_host() {
         let tls_config = create_dangerous_rustls_config();
@@ -71,6 +73,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "live badssl.com smoke test; local TLS fixtures run by default"]
     #[cfg(all(feature = "tls", not(feature = "native-tls")))]
     async fn test_rustls_untrusted_root() {
         let tls_config = create_dangerous_rustls_config();
@@ -95,6 +98,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "live badssl.com smoke test; local TLS fixtures run by default"]
     #[cfg(all(feature = "tls", not(feature = "native-tls")))]
     async fn test_rustls_expired_cert() {
         let tls_config = create_dangerous_rustls_config();
@@ -119,6 +123,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "live badssl.com smoke test; local TLS fixtures run by default"]
     #[cfg(feature = "native-tls")]
     async fn test_native_tls_self_signed_cert() {
         let tls = create_dangerous_native_tls_connector()
@@ -145,6 +150,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "live badssl.com smoke test; local TLS fixtures run by default"]
     #[cfg(feature = "native-tls")]
     async fn test_native_tls_wrong_host() {
         let tls = create_dangerous_native_tls_connector()
@@ -171,6 +177,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "live badssl.com smoke test; local TLS fixtures run by default"]
     #[cfg(feature = "native-tls")]
     async fn test_native_tls_untrusted_root() {
         let tls = create_dangerous_native_tls_connector()
@@ -197,6 +204,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "live badssl.com smoke test; local TLS fixtures run by default"]
     #[cfg(feature = "native-tls")]
     async fn test_native_tls_expired_cert() {
         let tls = create_dangerous_native_tls_connector()
