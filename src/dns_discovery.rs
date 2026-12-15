@@ -1,11 +1,11 @@
 use futures_util::stream::Stream;
 use hickory_resolver::{
-    Resolver,
+    Resolver, TokioResolver,
     config::{ResolverConfig, ResolverOpts},
-    name_server::TokioConnectionProvider,
+    net::runtime::TokioRuntimeProvider,
 };
 use std::collections::HashMap;
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
@@ -15,7 +15,6 @@ use tokio::time::{MissedTickBehavior, interval};
 use tower::discover::Change;
 use tracing::{debug, error, trace};
 
-type TokioResolver = Resolver<TokioConnectionProvider>;
 type DiscoveryResult = Result<Change<IpAddr, String>, Box<dyn std::error::Error + Send + Sync>>;
 type DiscoveryReceiver = mpsc::UnboundedReceiver<DiscoveryResult>;
 type DiscoverySender = mpsc::UnboundedSender<DiscoveryResult>;
@@ -50,6 +49,12 @@ impl DnsDiscoveryConfig {
         }
     }
 
+    fn service_url(&self, ip: IpAddr) -> String {
+        let scheme = if self.use_https { "https" } else { "http" };
+        // SocketAddr supplies the required brackets for IPv6 literals.
+        format!("{scheme}://{}", SocketAddr::new(ip, self.port))
+    }
+
     /// Set the refresh interval for DNS resolution
     pub fn with_refresh_interval(mut self, interval: Duration) -> Self {
         self.refresh_interval = interval;
@@ -82,17 +87,16 @@ fn build_resolver(
     config: &DnsDiscoveryConfig,
 ) -> Result<TokioResolver, Box<dyn std::error::Error + Send + Sync>> {
     let mut builder = match &config.resolver_config {
-        Some(resolver_config) => Resolver::builder_with_config(
-            resolver_config.clone(),
-            TokioConnectionProvider::default(),
-        ),
+        Some(resolver_config) => {
+            Resolver::builder_with_config(resolver_config.clone(), TokioRuntimeProvider::default())
+        }
         None => Resolver::builder_tokio()
             .map_err(|e| format!("Failed to create resolver from system config: {e}"))?,
     };
     if let Some(opts) = &config.resolver_opts {
         builder = builder.with_options(opts.clone());
     }
-    Ok(builder.build())
+    Ok(builder.build()?)
 }
 
 /// DNS-based service discovery implementation
@@ -170,11 +174,10 @@ impl DnsDiscovery {
             .map_err(|e| format!("DNS lookup failed for {}: {}", config.hostname, e))?;
 
         let mut new_services = HashMap::new();
-        let scheme = if config.use_https { "https" } else { "http" };
 
         // Build new service map from DNS results
         for ip in lookup_result.iter() {
-            let service_url = format!("{}://{}:{}", scheme, ip, config.port);
+            let service_url = config.service_url(ip);
             new_services.insert(ip, service_url);
         }
 
@@ -261,14 +264,9 @@ impl StaticDnsDiscovery {
 
         match resolver.lookup_ip(&config.hostname).await {
             Ok(lookup_result) => {
-                let scheme = if config.use_https { "https" } else { "http" };
-
                 for ip in lookup_result.iter() {
-                    let service_url = format!("{}://{}:{}", scheme, ip, config.port);
-                    debug!(
-                        "Discovered service: {} -> {}://{}:{}",
-                        ip, scheme, ip, config.port
-                    );
+                    let service_url = config.service_url(ip);
+                    debug!("Discovered service: {ip} -> {service_url}");
                     let _ = sender.send(Ok(Change::Insert(ip, service_url)));
                 }
             }
@@ -302,6 +300,18 @@ impl Stream for StaticDnsDiscovery {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn service_urls_are_valid_for_both_address_families() {
+        let config = DnsDiscoveryConfig::new("localhost", 8080);
+        assert_eq!(
+            config.service_url("127.0.0.1".parse().unwrap()),
+            "http://127.0.0.1:8080"
+        );
+        let url = config.with_https(true).service_url("::1".parse().unwrap());
+        assert_eq!(url, "https://[::1]:8080");
+        assert_eq!(url.parse::<http::Uri>().unwrap().port_u16(), Some(8080));
+    }
 
     #[test]
     fn test_dns_discovery_config() {

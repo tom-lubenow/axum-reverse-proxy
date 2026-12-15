@@ -73,6 +73,8 @@ pub struct ProxyPolicy {
     /// `508 Loop Detected` when its own pseudonym already appears in an
     /// incoming request's `Via` chain. Default: `None` (no Via handling).
     pub via: Option<String>,
+    /// Preserve the matched proxy mount in the upstream path. Default: false.
+    pub preserve_prefix: bool,
 }
 
 impl Default for ProxyPolicy {
@@ -85,6 +87,7 @@ impl Default for ProxyPolicy {
             upstream_timeout: None,
             max_request_body_bytes: None,
             via: None,
+            preserve_prefix: false,
         }
     }
 }
@@ -93,6 +96,17 @@ impl ProxyPolicy {
     /// Create a policy with default behaviour.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Preserve the proxy mount prefix when constructing the upstream path.
+    /// For example, a proxy at `/api` targeting `http://host/v1` forwards
+    /// `/api/users` to `/v1/api/users` instead of `/v1/users`. This applies to
+    /// base URL targets, not templates. Outer Axum nests still strip their
+    /// prefixes before the proxy sees the request.
+    #[must_use]
+    pub fn with_preserve_prefix(mut self, preserve: bool) -> Self {
+        self.preserve_prefix = preserve;
+        self
     }
 
     /// Set how the upstream `Host` header is derived.
@@ -352,12 +366,14 @@ impl<C: Connect + Clone + Send + Sync + 'static> ReverseProxy<C> {
 
         // Transform the URI to the upstream target
         let path_q = req.uri().path_and_query().map(|x| x.as_str()).unwrap_or("");
-        let upstream_uri = self.transform_uri(path_q);
+        let mount = req.extensions().get::<crate::router::MountSegments>();
+        let upstream_uri = self.transform_uri_with_mount(path_q, mount.map(|p| p.0));
 
         // Use shared forwarding logic
         forward_request(upstream_uri, req, &self.client, &self.policy).await
     }
 
+    #[cfg(test)]
     /// Transform an incoming request path+query into the target URI.
     ///
     /// Rules:
@@ -366,6 +382,10 @@ impl<C: Connect + Clone + Send + Sync + 'static> ReverseProxy<C> {
     /// - If remainder is exactly '/' under a non-empty base, treat as empty
     /// - Do not add a slash for query-only joins (avoid target '/?')
     fn transform_uri(&self, path_and_query: &str) -> Uri {
+        self.transform_uri_with_mount(path_and_query, None)
+    }
+
+    fn transform_uri_with_mount(&self, path_and_query: &str, mount: Option<usize>) -> Uri {
         let base_path = self.path.trim_end_matches('/');
 
         // Split incoming path and query
@@ -375,7 +395,16 @@ impl<C: Connect + Clone + Send + Sync + 'static> ReverseProxy<C> {
         };
 
         // Compute remainder after stripping base when applicable
-        let remaining_path = if path_part == "/" && !self.path.is_empty() {
+        let remaining_path = if self.policy.preserve_prefix {
+            path_part
+        } else if let Some(segments) = mount {
+            // Axum matched the pattern. Strip its concrete segments once,
+            // retaining the raw (possibly percent-encoded) suffix.
+            match path_part.match_indices('/').nth(segments) {
+                Some((end, _)) if end + 1 < path_part.len() => &path_part[end..],
+                _ => "",
+            }
+        } else if path_part == "/" && !self.path.is_empty() {
             ""
         } else if !base_path.is_empty() && path_part.starts_with(base_path) {
             let rem = &path_part[base_path.len()..];

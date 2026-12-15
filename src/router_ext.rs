@@ -369,7 +369,11 @@ where
     // For base-URL targets, append the request path beyond the route's
     // literal prefix to the target's path.
     let append_path = if target.is_base_url() {
-        Some(strip_route_prefix(req.uri().path(), route_prefix))
+        Some(if policy.preserve_prefix {
+            req.uri().path()
+        } else {
+            strip_route_prefix(req.uri().path(), route_prefix)
+        })
     } else {
         None
     };

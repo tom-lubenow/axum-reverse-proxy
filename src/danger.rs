@@ -78,10 +78,16 @@ pub fn create_dangerous_rustls_config() -> ClientConfig {
         }
     }
 
-    ClientConfig::builder()
-        .dangerous()
-        .with_custom_certificate_verifier(Arc::new(NoCertificateVerification))
-        .with_no_client_auth()
+    ClientConfig::builder_with_provider(
+        rustls::crypto::CryptoProvider::get_default()
+            .cloned()
+            .unwrap_or_else(|| rustls::crypto::aws_lc_rs::default_provider().into()),
+    )
+    .with_safe_default_protocol_versions()
+    .expect("supported TLS protocol versions")
+    .dangerous()
+    .with_custom_certificate_verifier(Arc::new(NoCertificateVerification))
+    .with_no_client_auth()
 }
 
 /// Creates a native-tls TlsConnector that accepts any certificate.

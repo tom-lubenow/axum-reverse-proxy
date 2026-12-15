@@ -17,8 +17,17 @@ mod tests {
     #[cfg(all(feature = "tls", not(feature = "native-tls")))]
     use axum_reverse_proxy::create_dangerous_rustls_config;
 
-    // Create a test server with self-signed certificate
-    async fn start_https_test_server() -> (SocketAddr, tokio::task::JoinHandle<()>) {
+    #[derive(Clone, Copy, Debug)]
+    enum Fixture {
+        SelfSigned,
+        Expired,
+        WrongHost,
+        UntrustedRoot,
+    }
+
+    async fn start_https_test_server(
+        fixture: Fixture,
+    ) -> (SocketAddr, tokio::task::JoinHandle<()>) {
         // The local TLS fixture uses tokio-rustls even when only native-tls
         // is enabled for the proxy (the optional direct rustls dep is absent).
         use tokio_rustls::{
@@ -29,15 +38,42 @@ mod tests {
             },
         };
 
-        // Generate self-signed certificate for testing
-        let cert = rcgen::generate_simple_self_signed(vec!["localhost".to_string()]).unwrap();
-        let cert_der = CertificateDer::from(cert.cert);
-        let key_der = PrivateKeyDer::try_from(cert.key_pair.serialize_der()).unwrap();
+        use rcgen::{BasicConstraints, CertificateParams, IsCa, KeyPair, date_time_ymd};
+        let host = if matches!(fixture, Fixture::WrongHost) {
+            "wrong.example"
+        } else {
+            "localhost"
+        };
+        let mut params = CertificateParams::new(vec![host.to_owned()]).unwrap();
+        let key = KeyPair::generate().unwrap();
+        let mut chain = Vec::<CertificateDer<'static>>::new();
+        if matches!(fixture, Fixture::Expired) {
+            params.not_after = date_time_ymd(2001, 1, 1);
+        }
+        if matches!(fixture, Fixture::UntrustedRoot) {
+            let mut ca = CertificateParams::default();
+            ca.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+            ca.distinguished_name
+                .push(rcgen::DnType::CommonName, "Test Root");
+            let ca_key = KeyPair::generate().unwrap();
+            let root = ca.self_signed(&ca_key).unwrap();
+            chain.push(params.signed_by(&key, &root, &ca_key).unwrap().into());
+            chain.push(root.into());
+        } else {
+            chain.push(params.self_signed(&key).unwrap().into());
+        }
+        let key_der = PrivateKeyDer::try_from(key.serialize_der()).unwrap();
 
-        let mut config = rustls::ServerConfig::builder()
-            .with_no_client_auth()
-            .with_single_cert(vec![cert_der], key_der)
-            .unwrap();
+        let mut config = rustls::ServerConfig::builder_with_provider(
+            rustls::crypto::CryptoProvider::get_default()
+                .cloned()
+                .unwrap_or_else(|| rustls::crypto::aws_lc_rs::default_provider().into()),
+        )
+        .with_safe_default_protocol_versions()
+        .expect("supported TLS protocol versions")
+        .with_no_client_auth()
+        .with_single_cert(chain, key_der)
+        .unwrap();
 
         // Set ALPN protocols for HTTP/1.1
         config.alpn_protocols = vec![b"http/1.1".to_vec()];
@@ -71,17 +107,32 @@ mod tests {
             }
         });
 
-        // Give server time to start
-        tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
-
         (addr, handle)
     }
 
     #[tokio::test]
+    async fn dangerous_client_accepts_self_signed() {
+        assert_dangerous_accepts(Fixture::SelfSigned).await;
+    }
+
+    #[tokio::test]
+    async fn dangerous_client_accepts_expired() {
+        assert_dangerous_accepts(Fixture::Expired).await;
+    }
+
+    #[tokio::test]
+    async fn dangerous_client_accepts_wrong_host() {
+        assert_dangerous_accepts(Fixture::WrongHost).await;
+    }
+
+    #[tokio::test]
+    async fn dangerous_client_accepts_untrusted_root() {
+        assert_dangerous_accepts(Fixture::UntrustedRoot).await;
+    }
+
     #[cfg(all(feature = "tls", not(feature = "native-tls")))]
-    async fn test_dangerous_rustls_accepts_self_signed_cert() {
-        // Start HTTPS server with self-signed certificate
-        let (addr, server_handle) = start_https_test_server().await;
+    async fn assert_dangerous_accepts(fixture: Fixture) {
+        let (addr, server_handle) = start_https_test_server(fixture).await;
 
         // Create dangerous rustls config
         let tls_config = create_dangerous_rustls_config();
@@ -115,12 +166,18 @@ mod tests {
     #[cfg(all(feature = "tls", not(feature = "native-tls")))]
     async fn test_normal_rustls_rejects_self_signed_cert() {
         // Start HTTPS server with self-signed certificate
-        let (addr, server_handle) = start_https_test_server().await;
+        let (addr, server_handle) = start_https_test_server(Fixture::SelfSigned).await;
 
         // Create normal rustls config (with proper verification)
-        let tls_config = rustls::ClientConfig::builder()
-            .with_root_certificates(rustls::RootCertStore::empty())
-            .with_no_client_auth();
+        let tls_config = rustls::ClientConfig::builder_with_provider(
+            rustls::crypto::CryptoProvider::get_default()
+                .cloned()
+                .unwrap_or_else(|| rustls::crypto::aws_lc_rs::default_provider().into()),
+        )
+        .with_safe_default_protocol_versions()
+        .expect("supported TLS protocol versions")
+        .with_root_certificates(rustls::RootCertStore::empty())
+        .with_no_client_auth();
 
         // Build HTTPS connector with normal config
         let https = hyper_rustls::HttpsConnectorBuilder::new()
@@ -144,11 +201,9 @@ mod tests {
         server_handle.abort();
     }
 
-    #[tokio::test]
     #[cfg(feature = "native-tls")]
-    async fn test_dangerous_native_tls_accepts_self_signed_cert() {
-        // Start HTTPS server with self-signed certificate
-        let (addr, server_handle) = start_https_test_server().await;
+    async fn assert_dangerous_accepts(fixture: Fixture) {
+        let (addr, server_handle) = start_https_test_server(fixture).await;
 
         // Create dangerous native-tls connector
         let tls = create_dangerous_native_tls_connector()
@@ -186,7 +241,7 @@ mod tests {
     #[cfg(feature = "native-tls")]
     async fn test_normal_native_tls_rejects_self_signed_cert() {
         // Start HTTPS server with self-signed certificate
-        let (addr, server_handle) = start_https_test_server().await;
+        let (addr, server_handle) = start_https_test_server(Fixture::SelfSigned).await;
 
         // Create normal native-tls connector (with proper verification)
         let tls = native_tls::TlsConnector::new().expect("Failed to create TLS connector");

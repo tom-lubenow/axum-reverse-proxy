@@ -313,7 +313,7 @@ This crate follows clear rules for joining the incoming request path with the co
 - Base terms: `B` = configured base path, `T` = upstream target (may include a path), `P?Q` = incoming path+query.
 - Trim target trailing slash: treat `T` with no trailing `/` for joining; if `T` has no path, it is treated as empty (`/` is used when necessary for URI validity).
 - Boundary-aware base stripping: strip `B` only when `P` is exactly `B` or starts with `B/`. Never strip similar prefixes (e.g., `B=/api` doesn’t strip `/apiary`).
-- Nested vs fallback: when mounted via `Router::nest(B, ...)`, Axum already strips `B` before your service sees the request. The proxy detects this and handles both mounting styles consistently.
+- When merged as a router, the proxy strips its matched mount only once: `/api/api/users` becomes `/api/users`. An outer Axum nest strips its own prefix separately.
 - Empty remainder: if the remainder is effectively empty (e.g., `P` is `/` under a non-empty `B`), the proxy does not insert an extra slash before a query string. Example: `/base?x=1` → `T?x=1` (not `T/?x=1`).
 - Join: append the remainder to `T`’s path verbatim; do not re-encode segments; preserve case and interior slashes.
 - Query: append `?Q` exactly as received; the presence of a query does not force a `/` when the remainder is empty.
@@ -321,6 +321,46 @@ This crate follows clear rules for joining the incoming request path with the co
 - WebSocket: the same path+query join logic applies; upstream `ws`/`wss` schemes are normalized to `http`/`https` for the configured hyper client.
 
 These rules are enforced by a single code path that builds the upstream URI using `http::Uri` to avoid stringly-typed errors. See tests under `tests/routing.rs` and `tests/websocket.rs` for coverage of edge cases (queries, trailing slashes, boundary stripping, mount vs fallback, and WebSocket parity).
+
+### Preserving a proxy mount prefix
+
+By default a proxy mounted at `/foo` forwards `/foo/bar` as `/bar` (appended to the target URL's path). To retain the mount in the upstream path, apply a policy:
+
+```rust
+use axum_reverse_proxy::{ProxyPolicy, ReverseProxy};
+
+let proxy = ReverseProxy::new("/foo", "http://127.0.0.1:4001")
+    .with_policy(ProxyPolicy::new().with_preserve_prefix(true));
+// /foo/bar is forwarded as /foo/bar.
+```
+
+The same policy works with balanced and discoverable proxies (set it before starting discovery), and with `proxy_route_with_policy` for base URL targets. Prefixes stripped by an enclosing Axum `nest` are not restored.
+
+### Migrating from 2.x
+
+If you pass custom DNS resolver configuration, update your direct
+`hickory-resolver` dependency to 0.26 to match the public types.
+
+Non-root proxies now register routes rather than nested fallbacks. A proxy
+at `/foo` wins over `/{*path}` in either merge order. It registers `/foo`,
+`/foo/`, and `/foo/{*rest}` for all methods. A mount ending in `/` does not
+register the slashless path. Root proxies still act as fallbacks.
+
+Check for duplicate routes before upgrading: merging a handler for the same
+path or an equivalent wildcard can now panic at router construction. More
+specific static descendants (such as `/foo/health`) still work. To give
+other routes priority as in 2.x, explicitly nest a fallback instead. Use a
+root proxy inside the nest so Axum strips the prefix exactly once:
+
+```rust
+use axum::{Router, routing::get};
+use axum_reverse_proxy::ReverseProxy;
+
+let proxy = ReverseProxy::new("/", "http://127.0.0.1:4001");
+let app: Router = Router::new()
+    .route("/foo", get(|| async { "local" }))
+    .nest("/foo", Router::new().fallback_service(proxy));
+```
 
 ### Merging with Existing Router
 
@@ -461,8 +501,11 @@ cargo install cargo-nextest --locked
 To run tests:
 
 ```bash
-# Run all tests
+# Run the default suite, including local invalid-certificate TLS fixtures
 cargo nextest run
+
+# Optional live badssl.com checks (requires internet access)
+cargo test --test badssl_integration_test -- --ignored --test-threads=1
 
 # Run tests with all features enabled
 cargo nextest run --features full

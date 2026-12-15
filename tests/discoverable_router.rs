@@ -91,3 +91,47 @@ async fn test_discoverable_proxy_into_router() {
     server.abort();
     upstream_server.abort();
 }
+
+#[tokio::test]
+async fn discoverable_mount_beats_catchall_and_preserves_prefix() {
+    use axum::{body::Body, http::Request};
+    use axum_reverse_proxy::ProxyPolicy;
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            Router::new().fallback(|req: Request<Body>| async move { req.uri().to_string() }),
+        )
+        .await
+        .unwrap();
+    });
+    let discover = SingleDiscovery::new(format!("http://{addr}/target"));
+    let proxy = DiscoverableBalancedProxy::new("/foo", discover)
+        .with_policy(ProxyPolicy::new().with_preserve_prefix(true));
+    proxy.start_discovery().await;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while proxy.service_count().await == 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("upstream not discovered");
+    let proxy: Router = proxy.into();
+    let app = Router::new()
+        .route("/{*path}", get(|| async { "hello" }))
+        .merge(proxy);
+    for uri in ["/foo", "/foo/foo?x=1"] {
+        let response = app
+            .clone()
+            .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(&body[..], format!("/target{uri}").as_bytes());
+    }
+    server.abort();
+}
