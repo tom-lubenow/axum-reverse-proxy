@@ -34,10 +34,16 @@ mod tests {
         let cert_der = CertificateDer::from(cert.cert);
         let key_der = PrivateKeyDer::try_from(cert.key_pair.serialize_der()).unwrap();
 
-        let mut config = rustls::ServerConfig::builder()
-            .with_no_client_auth()
-            .with_single_cert(vec![cert_der], key_der)
-            .unwrap();
+        let mut config = rustls::ServerConfig::builder_with_provider(
+            rustls::crypto::CryptoProvider::get_default()
+                .cloned()
+                .unwrap_or_else(|| rustls::crypto::aws_lc_rs::default_provider().into()),
+        )
+        .with_safe_default_protocol_versions()
+        .expect("supported TLS protocol versions")
+        .with_no_client_auth()
+        .with_single_cert(vec![cert_der], key_der)
+        .unwrap();
 
         // Set ALPN protocols for HTTP/1.1
         config.alpn_protocols = vec![b"http/1.1".to_vec()];
@@ -118,9 +124,15 @@ mod tests {
         let (addr, server_handle) = start_https_test_server().await;
 
         // Create normal rustls config (with proper verification)
-        let tls_config = rustls::ClientConfig::builder()
-            .with_root_certificates(rustls::RootCertStore::empty())
-            .with_no_client_auth();
+        let tls_config = rustls::ClientConfig::builder_with_provider(
+            rustls::crypto::CryptoProvider::get_default()
+                .cloned()
+                .unwrap_or_else(|| rustls::crypto::aws_lc_rs::default_provider().into()),
+        )
+        .with_safe_default_protocol_versions()
+        .expect("supported TLS protocol versions")
+        .with_root_certificates(rustls::RootCertStore::empty())
+        .with_no_client_auth();
 
         // Build HTTPS connector with normal config
         let https = hyper_rustls::HttpsConnectorBuilder::new()

@@ -632,10 +632,16 @@ async fn websocket_uses_configured_tls_trust() {
     let cert = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).unwrap();
     let certificate = CertificateDer::from(cert.cert);
     let key = PrivateKeyDer::try_from(cert.key_pair.serialize_der()).unwrap();
-    let server_config = rustls::ServerConfig::builder()
-        .with_no_client_auth()
-        .with_single_cert(vec![certificate.clone()], key)
-        .unwrap();
+    let server_config = rustls::ServerConfig::builder_with_provider(
+        rustls::crypto::CryptoProvider::get_default()
+            .cloned()
+            .unwrap_or_else(|| rustls::crypto::aws_lc_rs::default_provider().into()),
+    )
+    .with_safe_default_protocol_versions()
+    .expect("supported TLS protocol versions")
+    .with_no_client_auth()
+    .with_single_cert(vec![certificate.clone()], key)
+    .unwrap();
     let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(server_config));
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -660,9 +666,15 @@ async fn websocket_uses_configured_tls_trust() {
     });
     let mut roots = rustls::RootCertStore::empty();
     roots.add(certificate).unwrap();
-    let tls = rustls::ClientConfig::builder()
-        .with_root_certificates(roots)
-        .with_no_client_auth();
+    let tls = rustls::ClientConfig::builder_with_provider(
+        rustls::crypto::CryptoProvider::get_default()
+            .cloned()
+            .unwrap_or_else(|| rustls::crypto::aws_lc_rs::default_provider().into()),
+    )
+    .with_safe_default_protocol_versions()
+    .expect("supported TLS protocol versions")
+    .with_root_certificates(roots)
+    .with_no_client_auth();
     let connector = hyper_rustls::HttpsConnectorBuilder::new()
         .with_tls_config(tls)
         .https_only()

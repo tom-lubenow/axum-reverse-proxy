@@ -1,8 +1,8 @@
 use futures_util::stream::Stream;
 use hickory_resolver::{
-    Resolver,
+    Resolver, TokioResolver,
     config::{ResolverConfig, ResolverOpts},
-    name_server::TokioConnectionProvider,
+    net::runtime::TokioRuntimeProvider,
 };
 use std::collections::HashMap;
 use std::net::IpAddr;
@@ -15,7 +15,6 @@ use tokio::time::{MissedTickBehavior, interval};
 use tower::discover::Change;
 use tracing::{debug, error, trace};
 
-type TokioResolver = Resolver<TokioConnectionProvider>;
 type DiscoveryResult = Result<Change<IpAddr, String>, Box<dyn std::error::Error + Send + Sync>>;
 type DiscoveryReceiver = mpsc::UnboundedReceiver<DiscoveryResult>;
 type DiscoverySender = mpsc::UnboundedSender<DiscoveryResult>;
@@ -82,17 +81,16 @@ fn build_resolver(
     config: &DnsDiscoveryConfig,
 ) -> Result<TokioResolver, Box<dyn std::error::Error + Send + Sync>> {
     let mut builder = match &config.resolver_config {
-        Some(resolver_config) => Resolver::builder_with_config(
-            resolver_config.clone(),
-            TokioConnectionProvider::default(),
-        ),
+        Some(resolver_config) => {
+            Resolver::builder_with_config(resolver_config.clone(), TokioRuntimeProvider::default())
+        }
         None => Resolver::builder_tokio()
             .map_err(|e| format!("Failed to create resolver from system config: {e}"))?,
     };
     if let Some(opts) = &config.resolver_opts {
         builder = builder.with_options(opts.clone());
     }
-    Ok(builder.build())
+    Ok(builder.build()?)
 }
 
 /// DNS-based service discovery implementation

@@ -24,7 +24,7 @@ hyper-rustls = { version = "^0.27", optional = true, features = ["webpki-roots",
 hyper-tls = { version = "^0.6", optional = true }
 hyper-util = { version = "^0.1", features = ["client", "client-legacy", "http1", "http2", "tokio"] }
 native-tls = { version = "^0.2", optional = true }
-rustls = { version = "^0.23", optional = true }
+rustls = { version = "^0.23.46", optional = true }
 tokio = { version = "^1.45", features = ["full"] }
 tokio-native-tls = { version = "^0.3", optional = true }
 tokio-util = { version = "^0.7", features = ["rt"] }
@@ -33,8 +33,8 @@ tower = { version = "^0.5", features = ["full"] }
 tracing = "^0.1"
 percent-encoding = "^2.3"
 url = "^2.5"
-hickory-resolver = { version = "0.25.2", optional = true }
-rand = "0.9.1"
+hickory-resolver = { version = "0.26.4", optional = true }
+rand = "0.9.3"
 
 [dev-dependencies]
 async-stream = "^0.3"

@@ -338,6 +338,9 @@ The same policy works with balanced and discoverable proxies (set it before star
 
 ### Migrating from 2.x
 
+If you pass custom DNS resolver configuration, update your direct
+`hickory-resolver` dependency to 0.26 to match the public types.
+
 Non-root proxies now register routes rather than nested fallbacks. A proxy
 at `/foo` wins over `/{*path}` in either merge order. It registers `/foo`,
 `/foo/`, and `/foo/{*rest}` for all methods. A mount ending in `/` does not

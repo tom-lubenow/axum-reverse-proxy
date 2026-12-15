@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   proxy mounts (#125). Duplicate routes can now panic when merged. See the
   README migration example for keeping fallback priority. Root mounts remain
   fallbacks.
+- DNS configuration now uses Hickory 0.26 types instead of 0.25. Updated
+  the locked TLS and random-number dependencies to patched releases.
 - Merged proxies strip their mount only once, including repeated prefixes.
 
 ### Added
