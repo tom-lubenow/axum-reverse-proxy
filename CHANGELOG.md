@@ -5,6 +5,23 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.0] - 2026-12-15
+
+### Changed
+
+- **Breaking:** Non-root proxy routers register explicit routes for all methods
+  instead of nested fallbacks. This fixes catch-all handlers winning over
+  proxy mounts (#125). Duplicate routes can now panic when merged. See the
+  README migration example for keeping fallback priority. Root mounts remain
+  fallbacks.
+- Merged proxies strip their mount only once, including repeated prefixes.
+
+### Added
+
+- `ProxyPolicy::with_preserve_prefix(true)` forwards the matched mount as
+  part of the upstream path (#126). Stripping remains the default. Applies
+  to regular and balanced proxies and base URL targets in `ProxyRouterExt`.
+
 ## [2.4.0] - 2026-11-01
 
 ### Added

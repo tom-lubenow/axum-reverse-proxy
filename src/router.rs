@@ -8,8 +8,12 @@ use hyper_util::client::legacy::connect::Connect;
 /// application. It handles:
 ///
 /// - Path-based routing using the configured base path
-/// - State management using `Arc` for thread-safety
-/// - Fallback handling for all HTTP methods
+/// - All methods on the mount and its descendants; root mounts are fallbacks
+///
+/// # Panics
+///
+/// As with other Axum routes, merging duplicate or conflicting patterns can
+/// panic. A mount at `/foo` registers `/foo`, `/foo/`, and `/foo/{*rest}`.
 ///
 /// # Example
 ///
@@ -26,14 +30,7 @@ where
     S: Send + Sync + Clone + 'static,
 {
     fn from(proxy: ReverseProxy<C>) -> Self {
-        let path = proxy.path().to_string();
-        let proxy_router = Router::<S>::new().fallback_service(proxy);
-
-        if ["", "/"].contains(&path.as_str()) {
-            proxy_router
-        } else {
-            Router::new().nest(&path, proxy_router)
-        }
+        mount(proxy.path().to_string(), proxy)
     }
 }
 
@@ -45,14 +42,7 @@ where
     S: Send + Sync + Clone + 'static,
 {
     fn from(proxy: BalancedProxy<C>) -> Self {
-        let path = proxy.path().to_string();
-        let proxy_router = Router::<S>::new().fallback_service(proxy);
-
-        if ["", "/"].contains(&path.as_str()) {
-            proxy_router
-        } else {
-            Router::new().nest(&path, proxy_router)
-        }
+        mount(proxy.path().to_string(), proxy)
     }
 }
 
@@ -66,13 +56,40 @@ where
     S: Send + Sync + Clone + 'static,
 {
     fn from(proxy: DiscoverableBalancedProxy<C, D>) -> Self {
-        let path = proxy.path().to_string();
-        let proxy_router = Router::<S>::new().fallback_service(proxy);
-
-        if ["", "/"].contains(&path.as_str()) {
-            proxy_router
-        } else {
-            Router::new().nest(&path, proxy_router)
-        }
+        mount(proxy.path().to_string(), proxy)
     }
+}
+
+// Register concrete routes so Axum gives the mount precedence over catch-alls.
+// Unlike `nest`, route_service leaves the URI relative to any *outer* nest.
+#[derive(Clone)]
+pub(crate) struct MountSegments(pub usize);
+
+fn mount<S, T>(path: String, service: T) -> Router<S>
+where
+    S: Clone + Send + Sync + 'static,
+    T: tower::Service<
+            axum::http::Request<axum::body::Body>,
+            Response = axum::http::Response<axum::body::Body>,
+            Error = std::convert::Infallible,
+        > + Clone
+        + Send
+        + Sync
+        + 'static,
+    T::Future: Send + 'static,
+{
+    if path.is_empty() || path == "/" {
+        return Router::new().fallback_service(service);
+    }
+    // Keep empty segments: /foo//bar is a different mount from /foo/bar.
+    // Count separators in the pattern, not bytes: captures may vary in length.
+    let base = path.strip_suffix('/').unwrap_or(&path);
+    let segments = base.matches('/').count();
+    let mut router = Router::new().route_service(&path, service.clone());
+    if !path.ends_with('/') {
+        router = router.route_service(&format!("{path}/"), service.clone());
+    }
+    router
+        .route_service(&format!("{base}/{{*__proxy_mount_rest}}"), service)
+        .route_layer(axum::Extension(MountSegments(segments)))
 }
